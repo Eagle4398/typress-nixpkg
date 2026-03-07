@@ -1,0 +1,152 @@
+{
+  pkgs,
+  ...
+}:
+let
+  typress-model = import ./typress-model.nix {
+    inherit pkgs;
+  };
+
+  transformers-pin = pkgs.python3.override {
+    packageOverrides = self: super: {
+      transformers = super.transformers.overridePythonAttrs (old: {
+        version = "4.54.1";
+        src = super.fetchPypi {
+          pname = "transformers";
+          version = "4.54.1";
+          hash = "sha256-slUbuXkD8TvZDJRn0KFE1Byk0ULe/ARKmVArt3xcEFI=";
+        };
+        doCheck = false;
+      });
+      tokenizers = super.tokenizers.overridePythonAttrs (old: rec {
+        version = "0.21.0";
+        src = pkgs.fetchFromGitHub {
+          owner = "huggingface";
+          repo = "tokenizers";
+          tag = "v${version}";
+          hash = "sha256-G65XiVlvJXOC9zqcVr9vWamUnpC0aa4kyYkE2v1K2iY=";
+        };
+        cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
+          pname = "tokenizers";
+          inherit version src;
+          sourceRoot = "${src.name}/bindings/python";
+          hash = "sha256-jj5nuwxlfJm1ugYd5zW+wjyczOZHWCmRGYpmiMDqFlk=";
+        };
+        doCheck = false;
+      });
+      torch = super.torch-bin.overridePythonAttrs (old: {
+        passthru = (old.passthru or { }) // {
+          cudaSupport = true;
+          cudaPackages = pkgs.cudaPackages;
+          rocmSupport = false;
+          rocmPackages = { };
+        };
+      });
+    };
+  };
+
+  typress-server-script =
+    pkgs.writers.makePythonWriter transformers-pin transformers-pin.pkgs transformers-pin.pkgs
+      "typress-server"
+      {
+        libraries = with transformers-pin.pkgs; [
+          transformers
+          accelerate
+          torch-bin
+          flask
+          pillow
+        ];
+        flakeIgnore = [
+          "E501"
+          "E302"
+          "E305"
+          "E303"
+          "E226"
+          "W293"
+          "W291"
+        ];
+      }
+      ''
+        from transformers import TrOCRProcessor, VisionEncoderDecoderModel
+        from flask import Flask, request, jsonify
+        from PIL import Image
+        import torch
+        import base64
+        import io
+
+        app = Flask(__name__)
+
+        print(f"CUDA available: {torch.cuda.is_available()}")
+
+        processor = TrOCRProcessor.from_pretrained("${typress-model}")
+        model = VisionEncoderDecoderModel.from_pretrained(
+            "${typress-model}",
+            device_map="auto",
+            torch_dtype="auto",
+        )
+        model.eval()
+
+        print(f"[INIT] Model dtype: {model.dtype}")
+        print(f"[INIT] First layer dtype: {next(model.parameters()).dtype}")
+        print(f"[INIT] Model config: {model.config}")
+
+        @app.route('/generate', methods=['POST'])
+        def generate():
+            image_b64 = request.json.get('image', "")
+
+            print(f"\n{'='*60}")
+            print(f"[REQUEST] Received image ({len(image_b64)} b64 chars)")
+
+            image_bytes = base64.b64decode(image_b64)
+            image = Image.open(io.BytesIO(image_bytes)).convert('RGB')
+
+            print(f"[IMAGE] Size: {image.size}, mode: {image.mode}")
+
+            pixel_values = processor(
+                images=image, return_tensors="pt"
+            ).pixel_values.to(model.device)
+
+            print(f"[TOKENIZED] pixel_values shape: {pixel_values.shape}")
+
+            generated_ids = model.generate(pixel_values)
+            generated_text = processor.batch_decode(
+                generated_ids, skip_special_tokens=True
+            )
+
+            print(f"[OUTPUT] Generated: {generated_text}")
+            print(f"{'='*60}\n")
+
+            return jsonify({"response": generated_text[0]})
+
+        if __name__ == '__main__':
+            app.run(host='localhost', port=8000)
+      '';
+
+  typress-query-script = pkgs.writeShellScript "typress-query" ''
+    if [ -z "$1" ] || [ "$1" = "-" ]; then
+      IMAGE_B64=$(${pkgs.coreutils}/bin/base64 -w 0)
+    else
+      IMAGE_B64=$(${pkgs.coreutils}/bin/base64 -w 0 "$1")
+    fi
+    ${pkgs.curl}/bin/curl -s -X POST http://localhost:8000/generate \
+      -H "Content-Type: application/json" \
+      -d "$(${pkgs.jq}/bin/jq -n --arg image "$IMAGE_B64" '{image: $image}')" \
+      | ${pkgs.jq}/bin/jq -r '.response'
+  '';
+
+in
+pkgs.stdenv.mkDerivation {
+  pname = "typress-tools";
+  version = "0.1.0";
+
+  nativeBuildInputs = [ pkgs.makeWrapper ];
+
+  dontUnpack = true;
+
+  installPhase = ''
+    mkdir -p $out/bin
+    cp ${typress-server-script} $out/bin/typress-server
+    cp ${typress-query-script} $out/bin/typress-query
+    chmod +x $out/bin/*
+  '';
+}
