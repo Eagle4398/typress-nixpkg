@@ -123,12 +123,31 @@ let
       '';
 
   typress-query-script = pkgs.writeShellScript "typress-query" ''
+    SERVER_URL="http://localhost:8000/generate"
+
+    if ! ${pkgs.curl}/bin/curl -s --max-time 1 -o /dev/null "$SERVER_URL"; then
+      echo "[typress] Server not running, starting..." >&2
+      ${pkgs.coreutils}/bin/nohup ${typress-server-script} > /tmp/typress-server.log 2>&1 &
+
+      echo "[typress] Waiting for server to be ready (this may take a while on first load)..." >&2
+      TRIES=0
+      until ${pkgs.curl}/bin/curl -s --max-time 1 -o /dev/null "$SERVER_URL"; do
+        sleep 1
+        TRIES=$((TRIES + 1))
+        if [ "$TRIES" -ge 120 ]; then
+          echo "[typress] Server failed to start after 120s. Check /tmp/typress-server.log" >&2
+          exit 1
+        fi
+      done
+      echo "[typress] Server ready." >&2
+    fi
+
     if [ -z "$1" ] || [ "$1" = "-" ]; then
       IMAGE_B64=$(${pkgs.coreutils}/bin/base64 -w 0)
     else
       IMAGE_B64=$(${pkgs.coreutils}/bin/base64 -w 0 "$1")
     fi
-    ${pkgs.curl}/bin/curl -s -X POST http://localhost:8000/generate \
+    ${pkgs.curl}/bin/curl -s -X POST "$SERVER_URL" \
       -H "Content-Type: application/json" \
       -d "$(${pkgs.jq}/bin/jq -n --arg image "$IMAGE_B64" '{image: $image}')" \
       | ${pkgs.jq}/bin/jq -r '.response'
