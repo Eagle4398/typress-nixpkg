@@ -7,8 +7,21 @@ let
     inherit pkgs;
   };
 
+  # typress is written for old transformers version.
   transformers-pin = pkgs.python3.override {
     packageOverrides = self: super: {
+      huggingface-hub = super.huggingface-hub.overridePythonAttrs (old: rec {
+        version = "0.34.4";
+        src = pkgs.fetchPypi {
+          pname = "huggingface_hub";
+          inherit version;
+          hash = "sha256-pCKNqm+wAb4/T0va+aDbAOFzkjVwKEjfAIhcm1dCyFw=";
+        };
+        dependencies = (old.dependencies or [ ]) ++ [
+          self.requests
+        ];
+        doCheck = false;
+      });
       transformers = super.transformers.overridePythonAttrs (old: {
         version = "4.54.1";
         src = super.fetchPypi {
@@ -17,6 +30,15 @@ let
           hash = "sha256-slUbuXkD8TvZDJRn0KFE1Byk0ULe/ARKmVArt3xcEFI=";
         };
         doCheck = false;
+        # huggingface version mismatch
+        nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
+          pkgs.python3Packages.pythonRelaxDepsHook
+        ];
+        pythonRelaxDeps = [ "huggingface-hub" ];
+
+        dependencies = (old.dependencies or [ ]) ++ [
+          pkgs.python3Packages.requests
+        ];
       });
       tokenizers = super.tokenizers.overridePythonAttrs (old: rec {
         version = "0.21.0";
@@ -33,15 +55,37 @@ let
           hash = "sha256-jj5nuwxlfJm1ugYd5zW+wjyczOZHWCmRGYpmiMDqFlk=";
         };
         doCheck = false;
+
+        # huggingface-hub is pinned to not a version in 26.05
+        nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
+          pkgs.python3Packages.pythonRelaxDepsHook
+        ];
+        pythonRelaxDeps = [ "huggingface-hub" ];
+        # old tokenizer version uses C code that errors with gnu23
+        env = (old.env or { }) // {
+          NIX_CFLAGS_COMPILE = "-std=gnu17 -Wno-incompatible-pointer-types";
+        };
       });
-      torch = super.torch-bin.overridePythonAttrs (old: {
+      torch-bin = super.torch-bin.overridePythonAttrs (old: {
+
         passthru = (old.passthru or { }) // {
           cudaSupport = true;
           cudaPackages = pkgs.cudaPackages;
           rocmSupport = false;
           rocmPackages = { };
         };
+
       });
+
+      torch = self.torch-bin;
+
+      # torchvision derivation is erroring at 26-06-29 nixpkgs 26.05
+      torchvision = super.torchvision-bin.overridePythonAttrs (old: {
+        passthru = (old.passthru or { }) // {
+          cudaPackages = pkgs.cudaPackages;
+        };
+      });
+
     };
   };
 
@@ -52,10 +96,13 @@ let
         libraries = with transformers-pin.pkgs; [
           transformers
           accelerate
-          torch-bin
+          torch
           flask
           pillow
         ];
+        # TODO: it is probably more elegant to link the model position statically into  the
+        # nix store location of the package, copy over a .py file referencing the static
+        # location such that I don't need to ignore all of these warnings
         flakeIgnore = [
           "E501"
           "E302"
