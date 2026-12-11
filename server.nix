@@ -32,24 +32,29 @@ let
         doCheck = false;
         pythonImportsCheck = [ "huggingface_hub" ];
       };
-      transformers = super.transformers.overridePythonAttrs (old: {
+      transformers = self.buildPythonPackage rec {
+        pname = "transformers";
         version = "4.54.1";
-        src = super.fetchPypi {
-          pname = "transformers";
-          version = "4.54.1";
-          hash = "sha256-slUbuXkD8TvZDJRn0KFE1Byk0ULe/ARKmVArt3xcEFI=";
+        format = "wheel";
+        src = pkgs.fetchurl {
+          url = "https://files.pythonhosted.org/packages/cf/18/eb7578f84ef5a080d4e5ca9bc4f7c68e7aa9c1e464f1b3d3001e4c642fce/transformers-${version}-py3-none-any.whl";
+          hash = "sha256-yJllpPYqDQcAnUWSepxjcoSKAquerZwxjD0IJwi6tSk=";
         };
+        dependencies = [
+          self.filelock
+          self.huggingface-hub
+          self.numpy
+          self.packaging
+          self.pyyaml
+          self.regex
+          self.requests
+          self.safetensors
+          self.tokenizers
+          self.tqdm
+        ];
         doCheck = false;
-        # huggingface version mismatch
-        nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
-          pkgs.python3Packages.pythonRelaxDepsHook
-        ];
-        pythonRelaxDeps = [ "huggingface-hub" ];
-
-        dependencies = (old.dependencies or [ ]) ++ [
-          pkgs.python3Packages.requests
-        ];
-      });
+        pythonImportsCheck = [ "transformers" ];
+      };
       tokenizers = self.buildPythonPackage rec {
         pname = "tokenizers";
         version = "0.21.0";
