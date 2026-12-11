@@ -66,6 +66,12 @@ let
           NIX_CFLAGS_COMPILE = "-std=gnu17 -Wno-incompatible-pointer-types";
         };
       });
+      # accelerate's test suite pulls in evaluate -> datasets, which requires
+      # a newer huggingface-hub than our 0.34.4 pin (e.g. datasets 5.1.0 on 26.11).
+      accelerate = super.accelerate.overridePythonAttrs (_: {
+        doCheck = false;
+      });
+
       torch-bin = super.torch-bin.overridePythonAttrs (old: {
 
         passthru = (old.passthru or { }) // {
