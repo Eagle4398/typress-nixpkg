@@ -10,18 +10,28 @@ let
   # typress is written for old transformers version.
   transformers-pin = pkgs.python3.override {
     packageOverrides = self: super: {
-      huggingface-hub = super.huggingface-hub.overridePythonAttrs (old: rec {
+      huggingface-hub = self.buildPythonPackage rec {
+        pname = "huggingface-hub";
         version = "0.34.4";
-        src = pkgs.fetchPypi {
-          pname = "huggingface_hub";
-          inherit version;
-          hash = "sha256-pCKNqm+wAb4/T0va+aDbAOFzkjVwKEjfAIhcm1dCyFw=";
+        format = "wheel";
+        src = pkgs.fetchurl {
+          url = "https://files.pythonhosted.org/packages/39/7b/bb06b061991107cd8783f300adff3e7b7f284e330fd82f507f2a1417b11d/huggingface_hub-${version}-py3-none-any.whl";
+          hash = "sha256-mzZdeBc5yT/5DDWYRCIb7vBIQD8bwfHBI8GRJXw8iQo=";
         };
-        dependencies = (old.dependencies or [ ]) ++ [
+        nativeBuildInputs = [ self.pythonRelaxDepsHook ];
+        pythonRemoveDeps = [ "hf-xet" ];
+        dependencies = [
+          self.filelock
+          self.fsspec
+          self.packaging
+          self.pyyaml
           self.requests
+          self.tqdm
+          self.typing-extensions
         ];
         doCheck = false;
-      });
+        pythonImportsCheck = [ "huggingface_hub" ];
+      };
       transformers = super.transformers.overridePythonAttrs (old: {
         version = "4.54.1";
         src = super.fetchPypi {
