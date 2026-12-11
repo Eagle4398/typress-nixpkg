@@ -50,32 +50,20 @@ let
           pkgs.python3Packages.requests
         ];
       });
-      tokenizers = super.tokenizers.overridePythonAttrs (old: rec {
+      tokenizers = self.buildPythonPackage rec {
+        pname = "tokenizers";
         version = "0.21.0";
-        src = pkgs.fetchFromGitHub {
-          owner = "huggingface";
-          repo = "tokenizers";
-          tag = "v${version}";
-          hash = "sha256-G65XiVlvJXOC9zqcVr9vWamUnpC0aa4kyYkE2v1K2iY=";
+        format = "wheel";
+        src = pkgs.fetchurl {
+          url = "https://files.pythonhosted.org/packages/22/06/69d7ce374747edaf1695a4f61b83570d91cc8bbfc51ccfecf76f56ab4aac/tokenizers-${version}-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl";
+          hash = "sha256-6Eypc7OpaJTRcH4YnBSndLcBWW1Xn/x+ad6/wDamGgQ=";
         };
-        cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
-          pname = "tokenizers";
-          inherit version src;
-          sourceRoot = "${src.name}/bindings/python";
-          hash = "sha256-jj5nuwxlfJm1ugYd5zW+wjyczOZHWCmRGYpmiMDqFlk=";
-        };
+        nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+        buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+        dependencies = [ self.huggingface-hub ];
         doCheck = false;
-
-        # huggingface-hub is pinned to not a version in 26.05
-        nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
-          pkgs.python3Packages.pythonRelaxDepsHook
-        ];
-        pythonRelaxDeps = [ "huggingface-hub" ];
-        # old tokenizer version uses C code that errors with gnu23
-        env = (old.env or { }) // {
-          NIX_CFLAGS_COMPILE = "-std=gnu17 -Wno-incompatible-pointer-types";
-        };
-      });
+        pythonImportsCheck = [ "tokenizers" ];
+      };
       # accelerate's test suite pulls in evaluate -> datasets, which requires
       # a newer huggingface-hub than our 0.34.4 pin (e.g. datasets 5.1.0 on 26.11).
       accelerate = super.accelerate.overridePythonAttrs (_: {
